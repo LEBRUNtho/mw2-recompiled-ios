@@ -1,3 +1,10 @@
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+#endif
 #include "presenter.h"
 #include "../../platform.h"
 #ifdef __APPLE__
@@ -62,6 +69,10 @@ uint64_t vk::PresentedFrames() { return 0; }
 #include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
 #include "util.h"
+
+#if defined(__APPLE__) && TARGET_OS_IOS
+namespace { void HoldWhileFolded(); }  // defined with the app watch, below
+#endif
 
 namespace
 {
@@ -1269,6 +1280,9 @@ namespace
 
         while (g.running.load(std::memory_order_relaxed))
         {
+#if TARGET_OS_IOS
+            HoldWhileFolded();
+#endif
             SDL_Event event;
             while (SDL_PollEvent(&event))
                 if (Finger(event)) {}
@@ -1392,6 +1406,27 @@ namespace
 {
     // Called from UIKit's own notifications, before they return: a queued
     // event would arrive after the app had gone, its GPU work refused.
+    // The folding iPhone (iPhone Duo): while it is folded the app shows its "unfold your
+    // iPhone" screen (ios/DuoPliure.m, in the app's own executable, hence asked through the
+    // Objective-C runtime) and the game is held the way it is in the background.
+    void HoldWhileFolded()
+    {
+        static bool held = false;
+        static Class state = nullptr;
+        if (!state && !(state = objc_getClass("DuoPliureEtat"))) return;
+        const bool folded = ((BOOL (*)(Class, SEL))objc_msgSend)(state, sel_registerName("estPlie"));
+        if (folded == held) return;
+        held = folded;
+        if (folded)
+        {
+            vk::renderer::SaveCachesSoon();
+            vk::pipeline::SuspendSubmission();
+        }
+        else
+            vk::pipeline::ResumeSubmission();
+        LOGI("iPhone Duo %s: the game is %s", folded ? "folded" : "unfolded", folded ? "held" : "running again");
+    }
+
     bool SDLCALL WatchTheApp(void*, SDL_Event* event)
     {
         switch (event->type)

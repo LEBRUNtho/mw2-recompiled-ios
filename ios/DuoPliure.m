@@ -8,7 +8,9 @@
 //   à l'exécution, donc le fichier compile avec n'importe quel kit iOS).
 // - Logo : image « DuoLogo » du paquet (ou celle nommée par la clé Info « DuoLogoName »),
 //   sinon l'icône de l'app.
-// - Pause du jeu (facultatif) : DuoPliureSetCallback(ma_fonction) ; elle reçoit 1 quand
+// - Pause : aucune par défaut (le jeu continue derrière l'écran) ; « inactivité simulée »
+//   possible avec la clé Info DuoPauseInactivite = YES, à vérifier moteur par moteur.
+// - Pause maison (facultatif) : DuoPliureSetCallback(ma_fonction) ; elle reçoit 1 quand
 //   l'iPhone est plié, 0 quand il est déplié. La notification « DuoPliureChanged »
 //   (userInfo « plie » = @YES/@NO) est aussi postée.
 //
@@ -37,6 +39,15 @@ int DuoPliureEstPlie(void);
 
 void DuoPliureSetCallback(void (*cb)(int)) { gCallback = cb; if (cb && gPlie) cb(1); }
 int DuoPliureEstPlie(void) { return gPlie ? 1 : 0; }
+
+// Accès sans dépendance d'édition de liens, pour du code d'une AUTRE bibliothèque de l'app
+// (moteur dans un framework) :  objc_msgSend(objc_getClass("DuoPliureEtat"), sel_registerName("estPlie"))
+@interface DuoPliureEtat : NSObject
++ (BOOL)estPlie;
+@end
+@implementation DuoPliureEtat
++ (BOOL)estPlie { return gPlie; }
+@end
 
 static BOOL EstUnDuo(void) {
     static BOOL duo; static dispatch_once_t once;
@@ -134,6 +145,44 @@ static BOOL CalculePlie(void) {
     return MIN(t.width, t.height) < 500;
 }
 
+// Pause générique : plié, on fait croire au jeu qu'il devient inactif (comme quand on tire le
+// centre de contrôle) ; déplié, qu'il redevient actif. Les moteurs savent déjà gérer ça.
+static BOOL gEnSimulation = NO;
+static BOOL gInactifSimule = NO;
+
+static BOOL PauseGeneriqueVoulue(void) {
+    // DÉSACTIVÉE PAR DÉFAUT : essayée le 22/11/2026 sur Bob l'éponge (winit), elle bloque le jeu
+    // pour de bon. À n'activer (DuoPauseInactivite = YES) que pour un moteur où c'est vérifié.
+    if (gCallback) return NO;
+    return [NSBundle.mainBundle.infoDictionary[@"DuoPauseInactivite"] boolValue];
+}
+
+static void Appelle(id cible, SEL sel, id arg) {
+    if (![cible respondsToSelector:sel]) return;
+    void (*f)(id, SEL, id) = (void (*)(id, SEL, id))[(NSObject *)cible methodForSelector:sel];
+    f(cible, sel, arg);
+}
+
+static void SimuleInactivite(BOOL inactif) {
+    if (inactif == gInactifSimule || (inactif && !PauseGeneriqueVoulue())) return;
+    gInactifSimule = inactif;
+    gEnSimulation = YES;
+    UIApplication *app = UIApplication.sharedApplication;
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    UIWindowScene *sc = SceneActive();
+    id ds = sc.delegate;
+    SEL selScene = inactif ? @selector(sceneWillResignActive:) : @selector(sceneDidBecomeActive:);
+    SEL selApp = inactif ? @selector(applicationWillResignActive:) : @selector(applicationDidBecomeActive:);
+    // Le délégué de scène d'abord (DuoScenes relaie lui-même au délégué d'application) ;
+    // sinon le délégué d'application directement.
+    if (sc && [ds respondsToSelector:selScene]) Appelle(ds, selScene, sc);
+    else Appelle(app.delegate, selApp, app);
+    if (sc) [nc postNotificationName:(inactif ? UISceneWillDeactivateNotification : UISceneDidActivateNotification) object:sc];
+    [nc postNotificationName:(inactif ? UIApplicationWillResignActiveNotification : UIApplicationDidBecomeActiveNotification) object:app];
+    gEnSimulation = NO;
+    NSLog(@"[DuoPliure] jeu %@", inactif ? @"mis en pause (inactivité simulée)" : @"relancé");
+}
+
 static void Applique(void) {
     BOOL plie = CalculePlie();
     UIWindowScene *sc = SceneActive();
@@ -152,6 +201,7 @@ static void Applique(void) {
     gPlie = plie;
     NSLog(@"[DuoPliure] %@", plie ? @"plié : jeu masqué" : @"déplié : jeu visible");
     if (gCallback) gCallback(plie ? 1 : 0);
+    SimuleInactivite(plie);
     [NSNotificationCenter.defaultCenter postNotificationName:@"DuoPliureChanged" object:nil
                                                     userInfo:@{@"plie": @(plie)}];
 }
@@ -196,7 +246,14 @@ __attribute__((constructor)) static void DuoPliureInstalle(void) {
                                    UIDeviceOrientationDidChangeNotification]) {
         [nc addObserverForName:n object:nil queue:NSOperationQueue.mainQueue
                     usingBlock:^(NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{ Rafraichit(); });
+            if (gEnSimulation) return;                      // nos propres annonces
+            BOOL vraiRetour = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                Rafraichit();
+                // L'app revient réellement au premier plan alors que le Duo est encore plié :
+                // le moteur vient de reprendre, on le remet en pause.
+                if (vraiRetour && gPlie && gInactifSimule) { gInactifSimule = NO; SimuleInactivite(YES); }
+            });
         }];
     }
 }
