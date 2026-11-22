@@ -196,6 +196,10 @@ before_scenes() {
     local binary="$1/MW2" platform=$2
     local major; major=$(xcrun --sdk "$sdk" --show-sdk-version | cut -d. -f1)
     [ "$major" -ge 27 ] || return 0
+    # ios/DuoScenes.m now gives SDL 3.2 a scene life cycle, so the app keeps its real SDK:
+    # marked as built with the 26 SDK, it runs scaled (compatibility mode) on the folding
+    # iPhone Duo. MW2_LEGACY_SDK=1 brings the old marking back.
+    [ -n "${MW2_LEGACY_SDK:-}" ] || return 0
     xcrun vtool -set-build-version "$platform" 18.0 26.0 -replace -output "$binary" "$binary"
 }
 

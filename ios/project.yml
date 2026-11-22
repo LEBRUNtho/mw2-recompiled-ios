@@ -32,6 +32,12 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     sources:
       - path: main.m
+      # iPhone Duo: a scene life cycle for SDL 3.2 (DuoScenes.m) and the
+      # "unfold your iPhone to play" screen shown while it is folded (DuoPliure.m).
+      - path: DuoScenes.m
+        compilerFlags: [-fobjc-arc]
+      - path: DuoPliure.m
+        compilerFlags: [-fobjc-arc]
       # Assets.xcassets, or LocalAssets.xcassets with an icon of your own
       # (git-ignored).
       - path: ${MW2_IOS_ASSETS}
@@ -55,6 +61,12 @@ targets:
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIRequiresFullScreen: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default
+                UISceneDelegateClassName: DuoScenes
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
